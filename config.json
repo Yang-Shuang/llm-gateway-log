@@ -1,15 +1,15 @@
 {
     "port": "6868",
-    "htmlPort": "6767",
+    "htmlPort": "8686",
     "log_stream": false,
     "hosts": [
         {
-            "name": "gpt",
-            "host": "http://api.openai.com"
+            "name": "doubao",
+            "host": "https://ark.cn-beijing.volces.com/api/coding/v3"
         },
         {
-            "name": "claude",
-            "host": "http://api.anthropic.com"
+            "name": "local",
+            "host": "http://localhost:9898/v1"
         }
     ]
 }
