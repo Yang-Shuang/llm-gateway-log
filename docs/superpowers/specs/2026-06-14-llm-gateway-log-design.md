@@ -26,16 +26,16 @@
 ```
 ┌─────────────────────────────────────────────────┐
 │                    Main Thread                   │
-│  ┌──────────┐     ┌──────────┐                  │
-│  │ Gateway  │     │  HTTP    │                  │
-│  │ Server   │     │  Server  │                  │
-│  │ (port)   │     │(htmlPort)│                  │
-│  └────┬─────┘     └────┬─────┘                  │
-│       │                │                        │
-│  ┌────▼─────┐     ┌────▼─────┐                  │
-│  │ Forward  │     │ Log API  │                  │
-│  │ Handler  │     │ Handler  │                  │
-│  └────┬─────┘     └──────────┘                  │
+│  ┌──────────┐     ┌──────────────┐              │
+│  │ Gateway  │     │ Static File  │              │
+│  │ Server   │     │ Server       │              │
+│  │ (port)   │     │ (htmlPort)   │              │
+│  └────┬─────┘     │ http.server  │              │
+│       │           └──────────────┘              │
+│  ┌────▼─────┐                                   │
+│  │ Forward  │                                   │
+│  │ Handler  │                                   │
+│  └────┬─────┘                                   │
 │       │ put(msg)                                │
 │  ┌────▼──────────────────────────┐              │
 │  │        Log Queue (queue.Queue) │              │
@@ -49,7 +49,7 @@
 ```
 
 - **Gateway Server**：`socketserver.ThreadingTCPServer`，监听 `port`，每个连接一个处理线程。收到请求后立即 `put` 消息到队列，同步转发到目标 host，返回响应后再 `put` 一条消息。
-- **HTTP Server**：`socketserver.ThreadingTCPServer`，监听 `htmlPort`，提供日志文件读取 API。
+- **Static File Server**：Python 内置 `http.server` 模块，监听 `htmlPort`，以项目根目录为根路径提供静态文件服务。HTML 通过 `http://localhost:<htmlPort>/static/index.html` 访问。
 - **Log Worker**：独立线程，从 `queue.Queue` 取消息，按入队顺序处理：写日志文件 → 控制台输出 → 协议解析。
 
 ### 2.2 目录结构
@@ -62,7 +62,6 @@ llm-gateway-log/
 │   ├── __init__.py
 │   ├── config.py            # 配置加载
 │   ├── gateway_server.py    # 网关服务器（监听端口、转发请求）
-│   ├── http_server.py       # HTTP API 服务器（日志查看）
 │   ├── log_worker.py        # 日志工作线程（写文件、控制台、协议解析）
 │   ├── protocol_parser.py   # OpenAI / Anthropic 流式协议解析
 │   └── logger.py            # 日志工具（级别、颜色、格式化）
@@ -77,10 +76,9 @@ llm-gateway-log/
 
 | 组件 | 职责 | 依赖 |
 |------|------|------|
-| `gateway.py` | 入口，加载配置，启动 Gateway + HTTP + LogWorker 三个线程 | config, gateway_server, http_server, log_worker |
+| `gateway.py` | 入口，加载配置，启动 Gateway + Static File Server + LogWorker 三个线程 | config, gateway_server, log_worker |
 | `config.py` | 加载 `config.json`，根据 name 匹配 host 配置 | 无 |
 | `gateway_server.py` | 监听 `port`，接收 HTTP 请求，全量转发到目标 host，响应返回给客户端。收到请求和响应时各 put 一条消息到 Queue | log_worker（仅通过 Queue 通信） |
-| `http_server.py` | 监听 `htmlPort`，提供 `/api/logs` 和 `/api/logs/<filename>` 两个 GET 接口 | 无 |
 | `log_worker.py` | 独立线程，从 Queue 取消息，顺序执行：写日志文件 → 控制台输出 → 协议解析 | protocol_parser, logger |
 | `protocol_parser.py` | 解析 OpenAI SSE 和 Anthropic SSE 流式数据，提取思考内容、输出内容、工具调用 | 无 |
 | `logger.py` | 日志级别枚举、ANSI 颜色代码、格式化函数 | 无 |
@@ -322,19 +320,18 @@ data: {"type":"content_block_delta","delta":{"type":"tool_use","name":"get_weath
 - **实时刷新**：每 1 秒通过 HTTP API 轮询文件内容，有新内容时自动追加并滚动到底部
 - **文件切换**：点击文件时加载完整内容并滚动到底部
 
-### 7.3 HTTP API
+### 7.3 数据获取
 
-| 接口 | 方法 | 响应 |
-|------|------|------|
-| `/api/logs` | GET | `["2026-06-14-15-30-00.log", "2026-06-14-16-00-00.log"]` |
-| `/api/logs/<filename>` | GET | 文件完整文本内容 |
+- HTML 通过 `http://localhost:<htmlPort>/static/index.html` 访问
+- JS 通过 fetch `http://localhost:<htmlPort>/logs/` 获取目录列表 HTML，解析 `<a>` 标签提取 `.log` 文件名
+- JS 通过 fetch `http://localhost:<htmlPort>/logs/<filename>` 获取日志文件内容
+- HTML 完全独立，不依赖任何自定义 Python API，可与任意 `http.server` 配合使用
 
 ### 7.4 部署方式
 
-- HTML 为纯静态文件，用户通过浏览器直接打开（`file://` 协议）
-- 通过 Python HTTP Server 提供的 API 获取日志数据
-- 需先启动 Python 服务，再打开 HTML 文件
-- HTML 中 API 基础地址默认为 `http://localhost:6767`（与 `htmlPort` 一致），可在页面顶部提供输入框供用户修改端口
+- Python 脚本启动时在 `htmlPort` 上启动内置 `http.server` 静态文件服务，根目录为项目根目录
+- 用户通过浏览器访问 `http://localhost:<htmlPort>/static/index.html`
+- HTML 也可脱离 Python 脚本独立使用：手动执行 `python -m http.server <port> -d <项目根目录>`，然后访问 `http://localhost:<port>/static/index.html`
 
 ---
 
