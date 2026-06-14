@@ -49,7 +49,7 @@
 ```
 
 - **Gateway Server**：`socketserver.ThreadingTCPServer`，监听 `port`，每个连接一个处理线程。收到请求后立即 `put` 消息到队列，同步转发到目标 host，返回响应后再 `put` 一条消息。
-- **Static File Server**：Python 内置 `http.server` 模块，监听 `htmlPort`，以项目根目录为根路径提供静态文件服务。HTML 通过 `http://localhost:<htmlPort>/static/index.html` 访问。
+- **Static File Server**：基于 Python 内置 `http.server` 模块，监听 `htmlPort`，以项目根目录为根路径提供静态文件服务。自定义 Handler 将根路径 `/` 映射到 `/static/index.html`，用户直接访问 `http://localhost:<htmlPort>` 即可打开日志查看页面。
 - **Log Worker**：独立线程，从 `queue.Queue` 取消息，按入队顺序处理：写日志文件 → 控制台输出 → 协议解析。
 
 ### 2.2 目录结构
@@ -322,15 +322,15 @@ data: {"type":"content_block_delta","delta":{"type":"tool_use","name":"get_weath
 
 ### 7.3 数据获取
 
-- HTML 通过 `http://localhost:<htmlPort>/static/index.html` 访问
+- 用户直接访问 `http://localhost:<htmlPort>` 打开日志查看页面
 - JS 通过 fetch `http://localhost:<htmlPort>/logs/` 获取目录列表 HTML，解析 `<a>` 标签提取 `.log` 文件名
 - JS 通过 fetch `http://localhost:<htmlPort>/logs/<filename>` 获取日志文件内容
 - HTML 完全独立，不依赖任何自定义 Python API，可与任意 `http.server` 配合使用
 
 ### 7.4 部署方式
 
-- Python 脚本启动时在 `htmlPort` 上启动内置 `http.server` 静态文件服务，根目录为项目根目录
-- 用户通过浏览器访问 `http://localhost:<htmlPort>/static/index.html`
+- Python 脚本启动时在 `htmlPort` 上启动内置 `http.server` 静态文件服务，根目录为项目根目录，根路径 `/` 映射到 `/static/index.html`
+- 用户通过浏览器访问 `http://localhost:<htmlPort>`
 - HTML 也可脱离 Python 脚本独立使用：手动执行 `python -m http.server <port> -d <项目根目录>`，然后访问 `http://localhost:<port>/static/index.html`
 
 ---
