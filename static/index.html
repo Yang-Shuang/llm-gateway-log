@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM Gateway Log</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+       background: #1e1e1e; color: #d4d4d4; display: flex; height: 100vh; }
+.sidebar { width: 260px; min-width: 260px; background: #252526;
+           border-right: 1px solid #3c3c3c; display: flex;
+           flex-direction: column; overflow: hidden; }
+.sidebar-header { padding: 16px; font-size: 14px; font-weight: bold;
+                  color: #ccc; border-bottom: 1px solid #3c3c3c;
+                  letter-spacing: 1px; }
+.file-list { flex: 1; overflow-y: auto; padding: 4px 0; }
+.file-item { padding: 8px 16px; cursor: pointer; font-size: 13px;
+             color: #ccc; white-space: nowrap; overflow: hidden;
+             text-overflow: ellipsis; transition: background 0.15s; }
+.file-item:hover { background: #2a2d2e; }
+.file-item.active { background: #094771; color: #fff; }
+.sidebar-footer { padding: 12px 16px; border-top: 1px solid #3c3c3c;
+                  display: flex; align-items: center; gap: 10px; }
+.sidebar-footer label { font-size: 13px; color: #999; cursor: pointer;
+                        user-select: none; }
+.toggle-switch { position: relative; width: 40px; height: 20px;
+                 flex-shrink: 0; }
+.toggle-switch input { opacity: 0; width: 0; height: 0; }
+.toggle-slider { position: absolute; cursor: pointer; top: 0; left: 0;
+                 right: 0; bottom: 0; background: #555;
+                 border-radius: 10px; transition: 0.2s; }
+.toggle-slider:before { position: absolute; content: ""; height: 14px;
+                        width: 14px; left: 3px; bottom: 3px;
+                        background: #fff; border-radius: 50%;
+                        transition: 0.2s; }
+.toggle-switch input:checked + .toggle-slider { background: #007acc; }
+.toggle-switch input:checked + .toggle-slider:before {
+    transform: translateX(20px); }
+.content { flex: 1; display: flex; flex-direction: column;
+           overflow: hidden; }
+.content-header { padding: 12px 20px; font-size: 13px; color: #999;
+                  border-bottom: 1px solid #3c3c3c;
+                  background: #1e1e1e; }
+.log-viewer { flex: 1; overflow-y: auto; padding: 8px 0;
+              font-size: 13px; line-height: 1.6; }
+.log-line { padding: 1px 20px; white-space: pre-wrap;
+            word-break: break-all; }
+.log-line.nowrap { white-space: pre; }
+.log-line .v { color: #d4d4d4; }
+.log-line .d { color: #4ec9b0; }
+.log-line .i { color: #569cd6; }
+.log-line .e { color: #f44747; }
+.empty-state { display: flex; align-items: center; justify-content: center;
+               height: 100%; color: #666; font-size: 14px; }
+.loading { display: flex; align-items: center; justify-content: center;
+           height: 100%; color: #666; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="sidebar">
+  <div class="sidebar-header">日志文件列表</div>
+  <div class="file-list" id="fileList">
+    <div class="loading">加载中...</div>
+  </div>
+  <div class="sidebar-footer">
+    <label class="toggle-switch">
+      <input type="checkbox" id="wrapToggle" checked>
+      <span class="toggle-slider"></span>
+    </label>
+    <label for="wrapToggle">自动换行</label>
+  </div>
+</div>
+<div class="content">
+  <div class="content-header" id="contentHeader">请选择日志文件</div>
+  <div class="log-viewer" id="logViewer">
+    <div class="empty-state">请从左侧选择一个日志文件查看</div>
+  </div>
+</div>
+<script>
+var API_BASE = window.location.origin;
+var fileList = document.getElementById('fileList');
+var logViewer = document.getElementById('logViewer');
+var contentHeader = document.getElementById('contentHeader');
+var wrapToggle = document.getElementById('wrapToggle');
+var currentFile = null;
+var currentContent = '';
+var pollTimer = null;
+var scrollToBottom = true;
+
+function getLevelClass(line) {
+  if (line.indexOf(' [V] ') !== -1) return 'v';
+  if (line.indexOf(' [D] ') !== -1) return 'd';
+  if (line.indexOf(' [I] ') !== -1) return 'i';
+  if (line.indexOf(' [E] ') !== -1) return 'e';
+  return '';
+}
+
+function escapeHtml(text) {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function renderLogLines(text) {
+  var lines = text.split('\n');
+  var wrapClass = wrapToggle.checked ? '' : 'nowrap';
+  var html = '';
+  for (var i = 0; i < lines.length; i++) {
+    var cls = getLevelClass(lines[i]);
+    var escaped = escapeHtml(lines[i]);
+    html += '<div class="log-line ' + wrapClass + '"><span class="' + cls + '">' + escaped + '</span></div>';
+  }
+  return html;
+}
+
+function fetchFileList() {
+  return fetch(API_BASE + '/logs/')
+    .then(function(resp) { return resp.text(); })
+    .then(function(html) {
+      var parser = new DOMParser();
+      var doc = parser.parseFromString(html, 'text/html');
+      var links = doc.querySelectorAll('a');
+      var logFiles = [];
+      links.forEach(function(a) {
+        var href = a.getAttribute('href');
+        if (href && href.indexOf('.log') === href.length - 4) {
+          logFiles.push(href);
+        }
+      });
+      logFiles.sort().reverse();
+      return logFiles;
+    })
+    .catch(function(e) {
+      console.error('获取文件列表失败:', e);
+      return [];
+    });
+}
+
+function renderFileList(files) {
+  if (files.length === 0) {
+    fileList.innerHTML = '<div class="empty-state">暂无日志文件</div>';
+    return;
+  }
+  var html = '';
+  for (var i = 0; i < files.length; i++) {
+    var f = files[i];
+    var active = f === currentFile ? ' active' : '';
+    html += '<div class="file-item' + active + '" data-file="' + f + '">' + f + '</div>';
+  }
+  fileList.innerHTML = html;
+
+  var items = fileList.querySelectorAll('.file-item');
+  for (var j = 0; j < items.length; j++) {
+    items[j].addEventListener('click', function() {
+      selectFile(this.dataset.file);
+    });
+  }
+}
+
+function selectFile(filename) {
+  currentFile = filename;
+  currentContent = '';
+  contentHeader.textContent = filename;
+  logViewer.innerHTML = '<div class="loading">加载中...</div>';
+
+  fetch(API_BASE + '/logs/' + filename)
+    .then(function(resp) { return resp.text(); })
+    .then(function(text) {
+      currentContent = text;
+      logViewer.innerHTML = renderLogLines(text);
+      logViewer.scrollTop = logViewer.scrollHeight;
+    })
+    .catch(function(e) {
+      logViewer.innerHTML = '<div class="empty-state">加载失败</div>';
+      console.error('加载日志失败:', e);
+    });
+
+  startPolling();
+}
+
+function startPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(function() {
+    if (!currentFile) return;
+    fetch(API_BASE + '/logs/' + currentFile)
+      .then(function(resp) { return resp.text(); })
+      .then(function(text) {
+        if (text !== currentContent) {
+          currentContent = text;
+          var wasAtBottom = logViewer.scrollHeight - logViewer.scrollTop
+                            - logViewer.clientHeight < 50;
+          logViewer.innerHTML = renderLogLines(text);
+          if (wasAtBottom || scrollToBottom) {
+            logViewer.scrollTop = logViewer.scrollHeight;
+          }
+        }
+      })
+      .catch(function(e) {});
+  }, 1000);
+}
+
+logViewer.addEventListener('scroll', function() {
+  scrollToBottom = logViewer.scrollHeight - logViewer.scrollTop
+                   - logViewer.clientHeight < 50;
+});
+
+wrapToggle.addEventListener('change', function() {
+  if (currentContent) {
+    logViewer.innerHTML = renderLogLines(currentContent);
+    if (scrollToBottom) {
+      logViewer.scrollTop = logViewer.scrollHeight;
+    }
+  }
+});
+
+(function init() {
+  fetchFileList().then(function(files) {
+    renderFileList(files);
+    if (files.length > 0) {
+      selectFile(files[0]);
+    }
+  });
+  setInterval(function() {
+    fetchFileList().then(function(files) {
+      renderFileList(files);
+    });
+  }, 3000);
+})();
+</script>
+</body>
+</html>
