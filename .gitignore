@@ -219,3 +219,6 @@ __marimo__/
 
 # Superpowers brainstorm files
 .superpowers/
+
+# Project logs
+logs/
