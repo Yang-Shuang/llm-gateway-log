@@ -64,7 +64,7 @@ class LogWorker:
             if body:
                 self._write_log(
                     timestamp, LogLevel.DEBUG,
-                    f"Request Body: {body[:500]}"
+                    f"Request Body: {body}"
                 )
 
         elif msg_type == "response":
@@ -77,10 +77,16 @@ class LogWorker:
             body = msg.get("body", "")
             if body:
                 parsed = parse_response_body(body)
-                for category, content in parsed:
+                if parsed:
+                    for category, content in parsed:
+                        self._write_log(
+                            timestamp, LogLevel.VERBOSE,
+                            f"{category}: {content}"
+                        )
+                else:
                     self._write_log(
-                        timestamp, LogLevel.VERBOSE,
-                        f"{category}: {content}"
+                        timestamp, LogLevel.DEBUG,
+                        f"Response Body: {body}"
                     )
 
         elif msg_type == "stream_chunk":
